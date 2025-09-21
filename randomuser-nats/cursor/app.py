@@ -6,19 +6,23 @@ from nats.aio.client import Client as NATS
 NATS_URL = os.getenv("NATS_URL", "nats://localhost:4222")
 STREAM_NAME = os.getenv("STREAM_NAME", "RANDOMUSER")
 CONSUMER_NAME = os.getenv("CONSUMER_NAME", "cursor-consumer")
-SUBJECT = os.getenv("SUBJECT", "randomuser.flattened.v1")
+SUBJECT = os.getenv("SUBJECT", "randomuser.benthos.v1")
 DELIVER_ALL_AVAILABLE = os.getenv("DELIVER_ALL_AVAILABLE", "false").lower() == "true"
 
 async def message_handler(msg):
     try:
+        # Handle raw RandomUser API format from mock API via Benthos
         data = ujson.loads(msg.data.decode("utf-8"))
-        norm = data.get("data", {})
+        
+        # Extract user data (direct format from mock API)
+        name = data.get("name", {})
+        location = data.get("location", {})
+        dob = data.get("dob", {})
+        
         print("--- message ---")
-        print(f"name: {norm.get('name_first')} {norm.get('name_last')}, email: {norm.get('email')}")
-        print(f"country: {norm.get('location_country')}, dob_age: {norm.get('dob_age')}")
-        # If you want the fully flattened map:
-        # flat = data.get("all_fields_flat", {})
-        # print(flat)
+        print(f"name: {name.get('first')} {name.get('last')}, email: {data.get('email')}")
+        print(f"country: {location.get('country')}, dob_age: {dob.get('age')}")
+        print(f"gender: {data.get('gender')}, phone: {data.get('phone')}")
     except Exception as e:
         print(f"[cursor] failed to decode: {e}")
 

@@ -1,10 +1,12 @@
 FROM python:3.11-slim
 
 WORKDIR /app
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
 
+# Install required packages
+RUN pip install nats-py ujson
+
+# Copy application
 COPY app.py .
 
-ENV PYTHONUNBUFFERED=1
+# Run the application
 CMD ["python", "app.py"]

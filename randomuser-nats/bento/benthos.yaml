@@ -1,0 +1,69 @@
+input:
+  label: "randomuser_api_demo"
+  generate:
+    interval: "5s"  # Every 5 seconds for stable demo
+    count: 0  # Infinite
+    mapping: |
+      root = {}
+  processors:
+    - http:
+        url: "http://mock-api:3000/api?results=1000"  # 1000 records for stable processing
+        verb: GET
+        headers:
+          Content-Type: application/json
+          User-Agent: "Benthos-HighVolume-Pipeline/1.0"
+        timeout: "300s"  # 5 minute timeout for large batches
+        retries: 5
+        retry_period: "30s"
+
+pipeline:
+  processors:
+    - bloblang: |
+        # Simple: Split API response into individual user messages
+        root = if this.results != null && this.results.type() == "array" && this.results.length() > 0 {
+          this.results
+        } else {
+          deleted()
+        }
+    - unarchive:
+        format: json_array
+    - bloblang: |
+        # Skip null or empty records, send valid ones as-is
+        root = if this.email != null && this.email != "" && this.name.first != null {
+          this
+        } else {
+          deleted()
+        }
+    - log:
+        level: INFO
+        message: "Processing user: ${! json(\"name.first\") } ${! json(\"name.last\") } from ${! json(\"location.country\") }, email: ${! json(\"email\") }"
+ 
+output:
+  nats:
+    urls: 
+      - nats://nats:4222
+    subject: "randomuser.benthos.v1"
+    max_in_flight: 10000  # High throughput for 500K batches
+    metadata:
+      include_prefixes: []
+      include_patterns: []
+ 
+logger:
+  level: INFO  # Show throughput info
+  format: json
+  add_timestamp: true
+
+
+# Buffer for handling high-volume bursts (500K records every 30min)
+buffer:
+  memory:
+    limit: 10000000  # 10M messages buffer for high volume
+    batch_policy:
+      count: 5000  # Batch 5000 messages for efficiency
+      period: "1s"  # Or every 1 second for high throughput
+
+metrics:
+  prometheus:
+    push_url: ""
+    push_interval: "10s"
+    push_job_name: "benthos_optimized"

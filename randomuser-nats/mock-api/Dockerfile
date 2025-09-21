@@ -1,0 +1,15 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Install dependencies
+RUN pip install flask
+
+# Copy application
+COPY app.py .
+
+# Expose port
+EXPOSE 3000
+
+# Run the application
+CMD ["python", "app.py"]

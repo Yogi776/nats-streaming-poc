@@ -1,6 +1,19 @@
-version: "3.9"
-
 services:
+  mock-api:
+    build: ./mock-api
+    ports:
+      - "3000:3000"  # Mock RandomUser API
+    networks:
+      - nats-network
+    deploy:
+      resources:
+        limits:
+          memory: 2G  # High memory for 500K record generation
+          cpus: '2.0'
+        reservations:
+          memory: 1G
+          cpus: '1.0'
+
   nats:
     image: nats:2.10.7
     command:
@@ -16,48 +29,218 @@ services:
       - "8222:8222"  # Monitoring dashboard
     volumes:
       - jetstream_data:/data/jetstream
+    networks:
+      - nats-network
     deploy:
       resources:
         limits:
+          memory: 4G  # High memory for message buffering
+          cpus: '2.0'
+        reservations:
           memory: 2G
-        reservations:
-          memory: 1G
+          cpus: '1.0'
 
-  publisher:
-    build: ./publisher
-    environment:
-      NATS_URL: "nats://nats:4222"
-      STREAM_NAME: "RANDOMUSER"
-      SUBJECT: "randomuser.flattened.v1"
-      TARGET_RATE_PER_SECOND: "10000"  # 10K messages per second
-      BATCH_SIZE: "100"
-      RANDOMUSER_URL: "https://randomuser.me/api?nat=us&results=100"
-      CONCURRENT_PUBLISHERS: "10"
-    depends_on:
-      - nats
-    deploy:
-      resources:
-        limits:
-          memory: 1G
-        reservations:
-          memory: 512M
-
-  cursor:
+  # Multiple parallel consumers for high-volume processing
+  cursor-1:
     build: ./cursor
     environment:
       NATS_URL: "nats://nats:4222"
       STREAM_NAME: "RANDOMUSER"
-      CONSUMER_NAME: "cursor-consumer"
-      SUBJECT: "randomuser.flattened.v1"
-      DELIVER_ALL_AVAILABLE: "false"  # Only new messages for performance
+      CONSUMER_NAME: "cursor-consumer-1"
+      SUBJECT: "randomuser.benthos.v1"
+      DELIVER_ALL_AVAILABLE: "false"
     depends_on:
       - nats
+      - benthos
+    networks:
+      - nats-network
     deploy:
       resources:
         limits:
-          memory: 512M
+          memory: 1G
+          cpus: '1.0'
         reservations:
-          memory: 256M
+          memory: 512M
+          cpus: '0.5'
+
+  cursor-2:
+    build: ./cursor
+    environment:
+      NATS_URL: "nats://nats:4222"
+      STREAM_NAME: "RANDOMUSER"
+      CONSUMER_NAME: "cursor-consumer-2"
+      SUBJECT: "randomuser.benthos.v1"
+      DELIVER_ALL_AVAILABLE: "false"
+    depends_on:
+      - nats
+      - benthos
+    networks:
+      - nats-network
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: '1.0'
+        reservations:
+          memory: 512M
+          cpus: '0.5'
+
+  cursor-3:
+    build: ./cursor
+    environment:
+      NATS_URL: "nats://nats:4222"
+      STREAM_NAME: "RANDOMUSER"
+      CONSUMER_NAME: "cursor-consumer-3"
+      SUBJECT: "randomuser.benthos.v1"
+      DELIVER_ALL_AVAILABLE: "false"
+    depends_on:
+      - nats
+      - benthos
+    networks:
+      - nats-network
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: '1.0'
+        reservations:
+          memory: 512M
+          cpus: '0.5'
+
+  cursor-4:
+    build: ./cursor
+    environment:
+      NATS_URL: "nats://nats:4222"
+      STREAM_NAME: "RANDOMUSER"
+      CONSUMER_NAME: "cursor-consumer-4"
+      SUBJECT: "randomuser.benthos.v1"
+      DELIVER_ALL_AVAILABLE: "false"
+    depends_on:
+      - nats
+      - benthos
+    networks:
+      - nats-network
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+          cpus: '1.0'
+        reservations:
+          memory: 512M
+          cpus: '0.5'
+
+  benthos:
+    image: jeffail/benthos:4.25.0
+    command: ["-c", "/benthos.yaml"]
+    volumes:
+      - ./bento/benthos.yaml:/benthos.yaml:ro
+    depends_on:
+      - nats
+      - mock-api
+    ports:
+      - "4195:4195"  # Benthos HTTP API for monitoring
+    networks:
+      - nats-network
+    environment:
+      - GOMAXPROCS=8  # Optimize for high-volume processing
+    deploy:
+      resources:
+        limits:
+          memory: 8G  # High memory for 500K batch processing
+          cpus: '4.0'  # More CPU for high throughput
+        reservations:
+          memory: 4G
+          cpus: '2.0'
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "100m"  # Larger log files for high volume
+        max-file: "5"
+
+  # Benthos Speed Monitor - Real-time throughput monitoring
+  benthos-monitor:
+    build:
+      context: ./bento
+      dockerfile_inline: |
+        FROM python:3.11-slim
+        WORKDIR /app
+        RUN pip install nats-py ujson
+        COPY speed_check.py .
+        CMD ["python", "speed_check.py"]
+    environment:
+      NATS_URL: "nats://nats:4222"
+    depends_on:
+      - nats
+      - benthos
+    networks:
+      - nats-network
+    restart: unless-stopped
+
+  # Log Monitor - Enhanced log monitoring with timestamps
+  log-monitor:
+    build:
+      context: ./bento
+      dockerfile_inline: |
+        FROM alpine:latest
+        RUN apk add --no-cache docker-cli bc
+        WORKDIR /app
+        COPY log_monitor.sh .
+        RUN chmod +x log_monitor.sh
+        CMD ["./log_monitor.sh"]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - benthos
+    networks:
+      - nats-network
+    restart: unless-stopped
+
+  # NATS Consumer Monitor - Monitor message consumption
+  consumer-monitor:
+    build:
+      context: ./bento
+      dockerfile_inline: |
+        FROM python:3.11-slim
+        WORKDIR /app
+        RUN pip install nats-py ujson
+        COPY consumer.py .
+        CMD ["python", "consumer.py"]
+    environment:
+      NATS_URL: "nats://nats:4222"
+      STREAM_NAME: "RANDOMUSER"
+      CONSUMER_NAME: "monitor-consumer"
+      SUBJECT: "randomuser.benthos.v1"
+    depends_on:
+      - nats
+      - benthos
+    networks:
+      - nats-network
+    restart: unless-stopped
+
+  # Performance Dashboard - Simple web dashboard
+  dashboard:
+    build:
+      context: ./bento
+      dockerfile_inline: |
+        FROM python:3.11-slim
+        RUN pip install flask nats-py ujson
+        WORKDIR /app
+        COPY dashboard.py .
+        EXPOSE 5000
+        CMD ["python", "dashboard.py"]
+    ports:
+      - "5001:5000"  # Dashboard web interface
+    environment:
+      NATS_URL: "nats://nats:4222"
+    depends_on:
+      - nats
+    networks:
+      - nats-network
+    restart: unless-stopped
 
 volumes:
   jetstream_data:
+
+networks:
+  nats-network:
+    driver: bridge

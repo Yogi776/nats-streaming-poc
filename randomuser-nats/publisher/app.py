@@ -15,19 +15,29 @@ CONCURRENT_PUBLISHERS = int(os.getenv("CONCURRENT_PUBLISHERS", "10"))  # Multipl
 
 def flatten(prefix, obj, out):
     """
-    Recursively flattens nested dict/list into dot.notation keys.
-    Arrays become key[index].
+    Optimized iterative flattening - O(n) time complexity.
+    Uses stack to avoid recursion overhead and string concatenation optimization.
     """
-    if isinstance(obj, dict):
-        for k, v in obj.items():
-            new_prefix = f"{prefix}.{k}" if prefix else k
-            flatten(new_prefix, v, out)
-    elif isinstance(obj, list):
-        for i, v in enumerate(obj):
-            new_prefix = f"{prefix}[{i}]"
-            flatten(new_prefix, v, out)
-    else:
-        out[prefix] = obj
+    # Use deque for O(1) append/pop operations
+    from collections import deque
+    stack = deque([(prefix, obj)])
+    
+    while stack:
+        current_prefix, current_obj = stack.pop()
+        
+        if isinstance(current_obj, dict):
+            # Process dict items in reverse order to maintain original order
+            for k, v in reversed(list(current_obj.items())):
+                new_prefix = f"{current_prefix}.{k}" if current_prefix else k
+                stack.append((new_prefix, v))
+        elif isinstance(current_obj, list):
+            # Process list items in reverse order
+            for i in range(len(current_obj) - 1, -1, -1):
+                new_prefix = f"{current_prefix}[{i}]"
+                stack.append((new_prefix, current_obj[i]))
+        else:
+            out[current_prefix] = current_obj
+    
     return out
 
 async def fetch_random_users(session, url, batch_size):
@@ -53,38 +63,49 @@ async def fetch_random_users(session, url, batch_size):
 
 def map_randomuser_record(r):
     """
-    Map & flatten one randomuser record into a clear, stable schema.
-    We keep both a flattened map and a curated normalized subset.
+    Optimized mapping with cached dict lookups - O(1) access pattern.
+    Pre-cache nested dict access to avoid repeated .get() calls.
     """
     flat = flatten("", r, {})
-    # curated normalized fields (good for analytics/DB)
+    
+    # Cache nested dict access for performance - O(1) vs O(n) repeated lookups
+    name = r.get("name", {})
+    dob = r.get("dob", {})
+    registered = r.get("registered", {})
+    location = r.get("location", {})
+    street = location.get("street", {}) if location else {}
+    coordinates = location.get("coordinates", {}) if location else {}
+    login = r.get("login", {})
+    picture = r.get("picture", {})
+    
+    # Pre-built normalized dict with cached lookups
     norm = {
         "seed_source": "randomuser",
-        "name_title": r.get("name", {}).get("title"),
-        "name_first": r.get("name", {}).get("first"),
-        "name_last": r.get("name", {}).get("last"),
+        "name_title": name.get("title"),
+        "name_first": name.get("first"),
+        "name_last": name.get("last"),
         "gender": r.get("gender"),
         "email": r.get("email"),
         "phone": r.get("phone"),
         "cell": r.get("cell"),
         "nat": r.get("nat"),
-        "dob_date": r.get("dob", {}).get("date"),
-        "dob_age": r.get("dob", {}).get("age"),
-        "registered_date": r.get("registered", {}).get("date"),
-        "registered_age": r.get("registered", {}).get("age"),
-        "location_street_number": r.get("location", {}).get("street", {}).get("number"),
-        "location_street_name": r.get("location", {}).get("street", {}).get("name"),
-        "location_city": r.get("location", {}).get("city"),
-        "location_state": r.get("location", {}).get("state"),
-        "location_country": r.get("location", {}).get("country"),
-        "location_postcode": r.get("location", {}).get("postcode"),
-        "location_coordinates_latitude": r.get("location", {}).get("coordinates", {}).get("latitude"),
-        "location_coordinates_longitude": r.get("location", {}).get("coordinates", {}).get("longitude"),
-        "login_uuid": r.get("login", {}).get("uuid"),
-        "login_username": r.get("login", {}).get("username"),
-        "login_sha256": r.get("login", {}).get("sha256"),
-        "picture_large": r.get("picture", {}).get("large"),
-        "picture_thumbnail": r.get("picture", {}).get("thumbnail"),
+        "dob_date": dob.get("date"),
+        "dob_age": dob.get("age"),
+        "registered_date": registered.get("date"),
+        "registered_age": registered.get("age"),
+        "location_street_number": street.get("number"),
+        "location_street_name": street.get("name"),
+        "location_city": location.get("city"),
+        "location_state": location.get("state"),
+        "location_country": location.get("country"),
+        "location_postcode": location.get("postcode"),
+        "location_coordinates_latitude": coordinates.get("latitude"),
+        "location_coordinates_longitude": coordinates.get("longitude"),
+        "login_uuid": login.get("uuid"),
+        "login_username": login.get("username"),
+        "login_sha256": login.get("sha256"),
+        "picture_large": picture.get("large"),
+        "picture_thumbnail": picture.get("thumbnail"),
     }
     return {"flattened": flat, "normalized": norm}
 
@@ -180,10 +201,10 @@ async def main():
     # Create JetStream context
     js = nc.jetstream()
     
-    # Create or get the stream
+    # Create or get the stream with multiple subjects
     try:
-        await js.add_stream(name=STREAM_NAME, subjects=[SUBJECT])
-        print(f"[publisher] Created stream {STREAM_NAME}")
+        await js.add_stream(name=STREAM_NAME, subjects=[SUBJECT, "randomuser.benthos.v1"])
+        print(f"[publisher] Created stream {STREAM_NAME} with subjects: {SUBJECT}, randomuser.benthos.v1")
     except Exception as e:
         print(f"[publisher] Stream {STREAM_NAME} already exists or error: {e}")
 
