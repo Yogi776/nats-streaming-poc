@@ -1,0 +1,63 @@
+version: "3.9"
+
+services:
+  nats:
+    image: nats:2.10.7
+    command:
+      - -js
+      - -p
+      - "4222"
+      - -m
+      - "8222"
+      - -sd
+      - "/data/jetstream"
+    ports:
+      - "4222:4222"  # NATS
+      - "8222:8222"  # Monitoring dashboard
+    volumes:
+      - jetstream_data:/data/jetstream
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+        reservations:
+          memory: 1G
+
+  publisher:
+    build: ./publisher
+    environment:
+      NATS_URL: "nats://nats:4222"
+      STREAM_NAME: "RANDOMUSER"
+      SUBJECT: "randomuser.flattened.v1"
+      TARGET_RATE_PER_SECOND: "10000"  # 10K messages per second
+      BATCH_SIZE: "100"
+      RANDOMUSER_URL: "https://randomuser.me/api?nat=us&results=100"
+      CONCURRENT_PUBLISHERS: "10"
+    depends_on:
+      - nats
+    deploy:
+      resources:
+        limits:
+          memory: 1G
+        reservations:
+          memory: 512M
+
+  cursor:
+    build: ./cursor
+    environment:
+      NATS_URL: "nats://nats:4222"
+      STREAM_NAME: "RANDOMUSER"
+      CONSUMER_NAME: "cursor-consumer"
+      SUBJECT: "randomuser.flattened.v1"
+      DELIVER_ALL_AVAILABLE: "false"  # Only new messages for performance
+    depends_on:
+      - nats
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+        reservations:
+          memory: 256M
+
+volumes:
+  jetstream_data:
