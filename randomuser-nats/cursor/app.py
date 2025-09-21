@@ -56,28 +56,32 @@ async def main():
     except Exception as e:
         print(f"[cursor] Consumer {CONSUMER_NAME} already exists or error: {e}")
 
-    # Subscribe to the consumer
+    # Subscribe to the consumer using pull subscription
     message_count = 0
     start_time = asyncio.get_event_loop().time()
     
-    async def cb(msg):
-        nonlocal message_count, start_time
-        await message_handler(msg)
-        await msg.ack()
-        
-        message_count += 1
-        if message_count % 1000 == 0:
-            elapsed = asyncio.get_event_loop().time() - start_time
-            rate = message_count / elapsed if elapsed > 0 else 0
-            print(f"[cursor] Processed {message_count} messages, rate: {rate:.1f} msg/sec")
-
-    subscription = await js.subscribe(SUBJECT, durable=CONSUMER_NAME, cb=cb)
+    subscription = await js.pull_subscribe(SUBJECT, durable=CONSUMER_NAME)
     print(f"[cursor] Subscribed to {SUBJECT} with consumer {CONSUMER_NAME}")
 
-    # Keep the subscriber alive
+    # Keep the subscriber alive and process messages
     try:
         while True:
-            await asyncio.sleep(60)
+            try:
+                # Fetch messages in batches
+                messages = await subscription.fetch(batch=10, timeout=1.0)
+                for msg in messages:
+                    await message_handler(msg)
+                    await msg.ack()
+                    
+                    message_count += 1
+                    if message_count % 1000 == 0:
+                        elapsed = asyncio.get_event_loop().time() - start_time
+                        rate = message_count / elapsed if elapsed > 0 else 0
+                        print(f"[cursor] Processed {message_count} messages, rate: {rate:.1f} msg/sec")
+            except Exception as e:
+                if "timeout" not in str(e).lower():
+                    print(f"[cursor] Error fetching messages: {e}")
+                await asyncio.sleep(0.1)
     except KeyboardInterrupt:
         print("[cursor] Shutting down...")
     finally:
